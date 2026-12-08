@@ -59,3 +59,5 @@ jobs:
         with:
           name: CritMaticForever
           path: .release/*.zip
+          # .release starts with a dot, so it counts as hidden
+          include-hidden-files: true
