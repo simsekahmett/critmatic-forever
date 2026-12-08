@@ -28,6 +28,9 @@ jobs:
       - name: Logic
         run: lua5.1 tests/logic_test.lua
 
+      - name: Crit attribution
+        run: lua5.1 tests/recorder_test.lua
+
   release:
     needs: tests
     runs-on: ubuntu-latest

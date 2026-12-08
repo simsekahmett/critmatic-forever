@@ -49,6 +49,7 @@ Record rules live in `CritMaticForever/Logic.lua` and do not call the WoW API.
 ```bash
 lua5.1 tests/logic_test.lua
 lua5.1 tests/syntax.lua
+lua5.1 tests/recorder_test.lua
 ```
 
 Pushing a tag such as `v1.2.0` runs the tests, then `.github/workflows/release.yml` builds the zip with the BigWigs packager and uploads it to CurseForge and GitHub Releases. A `-beta1` or `-alpha1` tag publishes a beta or alpha. The upload needs the `CF_API_TOKEN` repository secret and the project ID in `## X-Curse-Project-ID` of the TOC files. Running the workflow by hand builds the zip without uploading it. `.pkgmeta` packs only the `CritMaticForever` folder and uses `CHANGELOG.md` as the manual changelog.

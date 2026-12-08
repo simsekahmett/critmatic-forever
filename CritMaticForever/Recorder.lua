@@ -645,12 +645,72 @@ local function PruneDamageCasts(now)
 	end
 end
 
--- Newest cast of a damage-over-time spell still on the target. A late tick has no
--- fresh cast, so the cast queue misses it and a bleed used to read as an auto attack.
+-- UNIT_COMBAT("target") has no source, so every hit on the target, from anyone, comes
+-- through here. Each of our sources can only land again after its own rhythm: a cast once,
+-- a weapon once per swing, a tick once per tick. A hit in between is someone else's.
+local SWING_SHARE = 0.8
+local TICK_GAP = 1.5
+local CHANNEL_GAP = 0.6
+
+local function PlainNumber(value)
+	if type(value) ~= "number" or ns.ValueIsSecret(value) then
+		return nil
+	end
+	return value
+end
+
+-- true when one of our weapons is due to land, and marks that swing as taken.
+local function SwingDue(now)
+	local timers = ns.Recorder.swingTimers
+	if type(timers) ~= "table" then
+		timers = {}
+		ns.Recorder.swingTimers = timers
+	end
+	local speeds = {}
+	if ns.Recorder.autoRepeat and type(UnitRangedDamage) == "function" then
+		local ok, speed = pcall(UnitRangedDamage, "player")
+		speeds.ranged = ok and PlainNumber(speed) or nil
+	elseif type(UnitAttackSpeed) == "function" then
+		local ok, main, off = pcall(UnitAttackSpeed, "player")
+		if ok then
+			speeds.main = PlainNumber(main)
+			speeds.off = PlainNumber(off)
+		end
+	end
+	local best, bestOver
+	local known = false
+	for slot, speed in pairs(speeds) do
+		if speed > 0 then
+			known = true
+			local last = timers[slot]
+			local over = last and (now - last - speed * SWING_SHARE) or math.huge
+			if over >= 0 and (not bestOver or over > bestOver) then
+				best, bestOver = slot, over
+			end
+		end
+	end
+	if best then
+		timers[best] = now
+		return true
+	end
+	-- No weapon speed from the client: keep the old rule rather than drop every swing.
+	return not known
+end
+
+function ns.Recorder.ResetSwing()
+	ns.Recorder.swingTimers = {}
+end
+
+-- Newest cast of a damage-over-time spell still on the target, if its next tick is due.
 local function MatchPeriodic(eventSchool, targetGUID, now)
 	local history = ns.Recorder.castHistory
 	if type(history) ~= "table" then
 		return nil
+	end
+	local ticks = ns.Recorder.lastTick
+	if type(ticks) ~= "table" then
+		ticks = {}
+		ns.Recorder.lastTick = ticks
 	end
 	for index = #history, 1, -1 do
 		local cast = history[index]
@@ -663,7 +723,12 @@ local function MatchPeriodic(eventSchool, targetGUID, now)
 			local school = LearnedSchool(cast.spellID) or cast.school
 			if eventSchool == nil or school == nil or school == eventSchool then
 				if UnitHasOwnAura("target", cast.spellID, "HARMFUL|PLAYER") ~= false then
-					return cast.spellID
+					-- A recast starts the ticks again from the cast.
+					local base = math.max(ticks[cast.spellID] or 0, cast.time or 0)
+					if now - base >= TICK_GAP then
+						ticks[cast.spellID] = now
+						return cast.spellID
+					end
 				end
 			end
 		end
@@ -672,8 +737,8 @@ local function MatchPeriodic(eventSchool, targetGUID, now)
 end
 
 -- Oldest unused cast on this target whose learned school matches. A physical swing while
--- you are attacking only belongs to a spell cast in the last 0.4s; anything later is an
--- auto attack. A hit nothing of ours explains is someone else's and returns nil.
+-- you are attacking only belongs to a spell cast in the last 0.4s; after that it is an
+-- auto attack if a swing is due. A hit nothing of ours explains is someone else's: nil.
 local function MatchDamage(eventSchool)
 	local now = GetTime and GetTime() or 0
 	PruneDamageCasts(now)
@@ -703,15 +768,6 @@ local function MatchDamage(eventSchool)
 		end
 	end
 	local cast = exact or unknown
-	if not cast then
-		local channel = ns.Recorder.channelCast
-		if channel and SameTarget(channel, targetGUID) then
-			local school = LearnedSchool(channel.spellID)
-			if eventSchool == nil or school == nil or school == eventSchool then
-				cast = channel
-			end
-		end
-	end
 	if cast then
 		cast.used = true
 		if eventSchool ~= nil then
@@ -720,10 +776,21 @@ local function MatchDamage(eventSchool)
 		PruneDamageCasts(now)
 		return cast.spellID, cast.pet and true or false
 	end
+	local channel = ns.Recorder.channelCast
+	if channel and SameTarget(channel, targetGUID) then
+		local school = LearnedSchool(channel.spellID)
+		local base = channel.lastTick or channel.time or 0
+		if (eventSchool == nil or school == nil or school == eventSchool) and now - base >= CHANNEL_GAP then
+			channel.lastTick = now
+			return channel.spellID, false
+		end
+	end
+	-- A reactive aura (thorns) only answers a hit on you, a moment before.
 	local hurtAge = now - (ns.Recorder.lastHurt or -100)
 	local justHurt = hurtAge >= 0 and hurtAge <= REACTIVE_WINDOW
 	local reactive = ns.Recorder.reactiveSpell
-	if reactive and eventSchool ~= 1 and (justHurt or eventSchool == 8 or (eventSchool ~= nil and SameSchool(reactive.school, eventSchool))) then
+	if reactive and justHurt and eventSchool ~= 1
+		and (eventSchool == nil or reactive.school == nil or SameSchool(reactive.school, eventSchool)) then
 		if AuraLive(reactive, now) then
 			return reactive.spellID, false
 		end
@@ -737,7 +804,7 @@ local function MatchDamage(eventSchool)
 			return periodic, false
 		end
 	end
-	if melee and physical then
+	if melee and physical and SwingDue(now) then
 		return ns.Logic.AutoAttackID(), false
 	end
 	return nil, false
@@ -1162,7 +1229,16 @@ function ns.Recorder.OnUnitCombat(unit, action, flagText, amount, school)
 	if type(action) == "string" and not ns.ValueIsSecret(action) then
 		actionText = action
 	end
+	-- A secret unit token cannot be compared, so treat it as no unit.
+	if type(unit) ~= "string" or ns.ValueIsSecret(unit) then
+		return
+	end
 	if actionText and IGNORE_ACTION[actionText] then
+		-- Our miss on the target still uses up its cast or swing, so the next
+		-- hit from someone else cannot take it.
+		if unit == "target" and actionText ~= "ENERGIZE" then
+			pcall(MatchDamage, EventSchool(school))
+		end
 		return
 	end
 	if type(amount) ~= "number" then
@@ -1176,10 +1252,6 @@ function ns.Recorder.OnUnitCombat(unit, action, flagText, amount, school)
 		elseif type(flagText) == "string" then
 			crit = flagText:find("CRIT") ~= nil
 		end
-	end
-	-- A secret unit token cannot be compared, so treat it as no unit.
-	if type(unit) ~= "string" or ns.ValueIsSecret(unit) then
-		return
 	end
 	local incoming = IncomingUnit(unit)
 	local kind
@@ -1208,6 +1280,12 @@ function ns.Recorder.OnUnitCombat(unit, action, flagText, amount, school)
 	if kind == "heal" and ns.Database.Get("trackHealing") == false then
 		return
 	end
+	-- Every hit on the target, crit or not, uses up the cast, swing or tick it belongs to.
+	-- Matching only crits left our casts open for the next crit from anyone.
+	local spellID, isPet
+	if kind == "damage" then
+		spellID, isPet = MatchDamage(EventSchool(school))
+	end
 	-- The crit flag is a plain string on this client. A hidden flag is not treated as a crit.
 	if flagSecret or not crit then
 		return
@@ -1215,7 +1293,9 @@ function ns.Recorder.OnUnitCombat(unit, action, flagText, amount, school)
 	if ns.Database.Get("trackCrit") == false then
 		return
 	end
-	local spellID, isPet = RecentSpell(kind, EventSchool(school), unit)
+	if kind == "heal" then
+		spellID, isPet = MatchHeal(unit)
+	end
 	if type(spellID) ~= "number" then
 		return
 	end
@@ -1309,10 +1389,12 @@ function ns.Recorder.Init()
 			end
 		elseif event == "PLAYER_ENTER_COMBAT" then
 			ns.Recorder.meleeActive = true
+			ns.Recorder.ResetSwing()
 		elseif event == "PLAYER_LEAVE_COMBAT" then
 			ns.Recorder.meleeActive = false
 		elseif event == "START_AUTOREPEAT_SPELL" then
 			ns.Recorder.autoRepeat = true
+			ns.Recorder.ResetSwing()
 		elseif event == "STOP_AUTOREPEAT_SPELL" then
 			ns.Recorder.autoRepeat = false
 		elseif event == "UNIT_COMBAT" then

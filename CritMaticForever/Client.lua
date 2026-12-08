@@ -588,7 +588,7 @@ function ns.AddonVersion()
 			return version
 		end
 	end
-	return "1.1.1"
+	return "1.2.0"
 end
 
 function ns.SpellInfo(spellID)

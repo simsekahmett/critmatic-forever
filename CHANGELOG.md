@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Other players' crits on your target no longer show as yours. Every hit on the target now uses up the cast it belongs to, crit or not, so a cast cannot wait for someone else's crit. A miss or resist uses it up too.
+- Auto Attack: a crit counts only when one of your weapons is due, from its swing speed. A crit between your swings is someone else's.
+- Damage over time and channels: a crit counts only when your next tick is due.
+- Thorns and other reactive auras count only right after you are hit, not for every nature crit on your target.
+
 ## 1.1.1
 
 - First release on CurseForge. Same addon as 1.1.0.
