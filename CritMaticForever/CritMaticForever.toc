@@ -10,6 +10,7 @@
 ## Category: Combat
 ## X-Category: Combat
 ## X-Website: https://github.com/simsekahmett/critmatic-forever
+## X-Curse-Project-ID: 1801115
 ## DefaultState: enabled
 
 Locale.lua
