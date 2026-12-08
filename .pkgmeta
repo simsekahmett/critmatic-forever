@@ -1,9 +1,17 @@
 package-as: CritMaticForever
 
+# The addon lives in a subfolder, the rest of the repository is not packaged
+move-folders:
+  CritMaticForever/CritMaticForever: CritMaticForever
+
 ignore:
+  - README.md
   - tests
   - dist
-  - README.md
+  - agent-tools
+  - .gitignore
+  - .github
+  - CritMaticForever.zip
 
 manual-changelog:
   filename: CHANGELOG.md
