@@ -16,6 +16,7 @@ function ns.Commands.Demo()
 		name = "Claw",
 		critFeed = true,
 		amount = amount,
+		icon = 132140,
 		colorKey = "crit",
 		sound = ns.Database.Get("soundCrit"),
 	}, true)

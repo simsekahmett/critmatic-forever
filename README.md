@@ -6,7 +6,7 @@ Inspired by [InfiniteLoopAlchemist](https://github.com/InfiniteLoopAlchemist)'s 
 
 ## What works on Forever
 
-WoW Forever uses the same interface family as Midnight. Addons cannot register the combat log (`COMBAT_LOG_EVENT_UNFILTERED`). Registering that event is a protected action, so this addon never calls it. During a fight, `UNIT_COMBAT` reports the crit, but the amount stays a secret value and cannot be saved. Every crit is shown. Ticks and heal over time are shown only when they crit. Chat settings can share that line to party, guild, or raid.
+WoW Forever uses the same interface family as Midnight. Addons cannot register the combat log (`COMBAT_LOG_EVENT_UNFILTERED`). Registering that event is a protected action, so this addon never calls it. During a fight, `UNIT_COMBAT` reports the crit, but the amount stays a secret value and cannot be saved. Every crit is shown. Ticks and heal over time are shown only when they crit. Sharing crits to party, guild, or raid is off for now: the client refuses to send a line that holds the hidden amount.
 
 `/cmf probe` prints what this client exposes (`UNIT_COMBAT`, Combat Log tab lines) for troubleshooting.
 

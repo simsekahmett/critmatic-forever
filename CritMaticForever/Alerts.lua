@@ -150,7 +150,8 @@ local function WriteLine(fontstring, payload)
 	local previous = ShowPrevious(payload)
 	local body
 	if payload.critFeed then
-		body = ns.FormatLine("|cff" .. spellHex .. "★ %s|r |cff" .. valueHex .. "crit %s|r", name, amount)
+		local iconTag = payload.iconTag or ""
+		body = ns.FormatLine(iconTag .. "|cff" .. spellHex .. "%s|r |cff" .. valueHex .. "crit %s|r", name, amount)
 		previous = nil
 	else
 		body = ns.FormatLine("|cff" .. valueHex .. "%s:|r |cff" .. spellHex .. "%s|r — %s", label, name, amount)
@@ -185,13 +186,25 @@ function ns.Alerts.Show(payload, forceSound)
 	local size = ns.Database.Get("alertSize") or 18
 	flags = flags or "OUTLINE"
 	local height = TextHeight(size)
+	local iconPad = 0
+	payload.iconTag = nil
+	local icon = payload.icon
+	if payload.critFeed and type(icon) == "number" and not ns.ValueIsSecret(icon) then
+		local iconSize = math.floor(size + 2)
+		payload.iconTag = string.format("|T%d:%d|t ", icon, iconSize)
+		iconPad = iconSize + 4
+	elseif payload.critFeed and type(icon) == "string" and icon ~= "" and not ns.ValueIsSecret(icon) then
+		local iconSize = math.floor(size + 2)
+		payload.iconTag = string.format("|T%s:%d|t ", icon, iconSize)
+		iconPad = iconSize + 4
+	end
 	frame.text:ClearAllPoints()
 	frame.text:SetPoint("CENTER")
 	frame.text:SetFont(font, size, flags)
 	frame.text:SetJustifyH("CENTER")
 	frame.text:SetWordWrap(false)
 	WriteLine(frame.text, payload)
-	local width = 32
+	local width = 32 + iconPad
 	local widthOk, measured = pcall(function()
 		if frame.text.GetUnboundedStringWidth then
 			return frame.text:GetUnboundedStringWidth()
@@ -199,7 +212,7 @@ function ns.Alerts.Show(payload, forceSound)
 		return frame.text:GetStringWidth()
 	end)
 	if widthOk and type(measured) == "number" and not ns.ValueIsSecret(measured) and measured > 1 then
-		width = measured + 8
+		width = measured + iconPad + 8
 	end
 	frame:SetSize(width, height)
 

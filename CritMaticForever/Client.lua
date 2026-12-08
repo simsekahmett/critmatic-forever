@@ -588,7 +588,7 @@ function ns.AddonVersion()
 			return version
 		end
 	end
-	return "1.0.0"
+	return "1.1.0"
 end
 
 function ns.SpellInfo(spellID)
@@ -603,13 +603,26 @@ function ns.SpellInfo(spellID)
 			if ns.ValueIsSecret(icon) then
 				icon = nil
 			end
+			if name and type(icon) ~= "number" and C_Spell.GetSpellTexture then
+				local textureOk, texture = pcall(C_Spell.GetSpellTexture, spellID)
+				if textureOk and type(texture) == "number" and not ns.ValueIsSecret(texture) then
+					icon = texture
+				end
+			end
 			if name then
 				return name, icon
 			end
 		end
 	end
 	if spellID == ns.Logic.AutoAttackID() then
-		return ns.L.AUTO_ATTACK, nil
+		local icon = nil
+		if C_Spell and C_Spell.GetSpellTexture then
+			local textureOk, texture = pcall(C_Spell.GetSpellTexture, spellID)
+			if textureOk and type(texture) == "number" and not ns.ValueIsSecret(texture) then
+				icon = texture
+			end
+		end
+		return ns.L.AUTO_ATTACK, icon
 	end
 	return nil, nil
 end

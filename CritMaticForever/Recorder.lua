@@ -531,9 +531,71 @@ local function AuraLive(cast, now)
 	return (now - (cast.time or 0)) <= 600
 end
 
+-- true: our aura is on the unit. false: it is not. nil: the client hides it (in combat).
+local function UnitHasOwnAura(unit, spellID, filter)
+	if type(spellID) ~= "number" or not (AuraUtil and AuraUtil.FindAuraBySpellID) then
+		return nil
+	end
+	local ok, aura = pcall(AuraUtil.FindAuraBySpellID, spellID, unit, filter)
+	if not ok then
+		return nil
+	end
+	if aura == nil then
+		if ns.Recorder.inCombat then
+			return nil
+		end
+		return false
+	end
+	if ns.ValueIsSecret(aura) or ns.TableIsSecret(aura) then
+		return nil
+	end
+	return true
+end
+
+local function PlainGUID(unit)
+	if type(UnitGUID) ~= "function" then
+		return nil
+	end
+	local ok, guid = pcall(UnitGUID, unit)
+	if not ok or type(guid) ~= "string" or ns.ValueIsSecret(guid) or guid == "" then
+		return nil
+	end
+	return guid
+end
+
+-- A cast made on another mob cannot take a hit on the current target.
+local function SameTarget(cast, targetGUID)
+	return cast.targetGUID == nil or targetGUID == nil or cast.targetGUID == targetGUID
+end
+
+-- UNIT_COMBAT("target") also fires for party members' hits. An auto attack is only
+-- ours while we are swinging or shooting.
+local AUTO_ATTACK_SPELL = 6603
+local function Swinging()
+	if ns.Recorder.meleeActive or ns.Recorder.autoRepeat then
+		return true
+	end
+	local isCurrent = (C_Spell and C_Spell.IsCurrentSpell) or IsCurrentSpell
+	if type(isCurrent) == "function" then
+		local ok, current = pcall(isCurrent, AUTO_ATTACK_SPELL)
+		if ok and current == true then
+			return true
+		end
+	end
+	if type(IsAutoRepeatSpell) == "function" then
+		local ok, repeating = pcall(IsAutoRepeatSpell)
+		if ok and repeating == true then
+			return true
+		end
+	end
+	return false
+end
+
 local MELEE_WINDOW = 0.4
 local MATCH_WINDOW = 5
 local REACTIVE_WINDOW = 0.2
+local PERIODIC_WINDOW = 30
+local HEAL_WINDOW = 1.5
 
 local function LearnedSchool(spellID)
 	local book = ns.char and ns.char.castLearn
@@ -583,12 +645,40 @@ local function PruneDamageCasts(now)
 	end
 end
 
--- Oldest unused cast whose learned school matches. A physical swing while you
--- are attacking only belongs to a spell cast in the last 0.4s; anything later is an auto attack.
+-- Newest cast of a damage-over-time spell still on the target. A late tick has no
+-- fresh cast, so the cast queue misses it and a bleed used to read as an auto attack.
+local function MatchPeriodic(eventSchool, targetGUID, now)
+	local history = ns.Recorder.castHistory
+	if type(history) ~= "table" then
+		return nil
+	end
+	for index = #history, 1, -1 do
+		local cast = history[index]
+		local age = now - (cast.time or 0)
+		if age > PERIODIC_WINDOW then
+			break
+		end
+		if age >= 0 and not cast.pet and cast.role == "damage" and SameTarget(cast, targetGUID)
+			and ns.SpellPeriodic(cast.spellID) then
+			local school = LearnedSchool(cast.spellID) or cast.school
+			if eventSchool == nil or school == nil or school == eventSchool then
+				if UnitHasOwnAura("target", cast.spellID, "HARMFUL|PLAYER") ~= false then
+					return cast.spellID
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- Oldest unused cast on this target whose learned school matches. A physical swing while
+-- you are attacking only belongs to a spell cast in the last 0.4s; anything later is an
+-- auto attack. A hit nothing of ours explains is someone else's and returns nil.
 local function MatchDamage(eventSchool)
 	local now = GetTime and GetTime() or 0
 	PruneDamageCasts(now)
-	local melee = ns.Recorder.meleeActive or ns.Recorder.autoRepeat
+	local melee = Swinging()
+	local targetGUID = PlainGUID("target")
 	local maxAge = MATCH_WINDOW
 	if melee and (eventSchool == nil or eventSchool == 1) then
 		maxAge = MELEE_WINDOW
@@ -599,7 +689,7 @@ local function MatchDamage(eventSchool)
 		for index = 1, #queue do
 			local cast = queue[index]
 			local age = now - (cast.time or 0)
-			if not cast.used and age >= 0 and age <= maxAge then
+			if not cast.used and age >= 0 and age <= maxAge and SameTarget(cast, targetGUID) then
 				local school = LearnedSchool(cast.spellID) or cast.school
 				if eventSchool ~= nil and school ~= nil and school ~= eventSchool then
 					-- a physical cast cannot take a nature hit
@@ -615,7 +705,7 @@ local function MatchDamage(eventSchool)
 	local cast = exact or unknown
 	if not cast then
 		local channel = ns.Recorder.channelCast
-		if channel then
+		if channel and SameTarget(channel, targetGUID) then
 			local school = LearnedSchool(channel.spellID)
 			if eventSchool == nil or school == nil or school == eventSchool then
 				cast = channel
@@ -638,29 +728,50 @@ local function MatchDamage(eventSchool)
 			return reactive.spellID, false
 		end
 	end
-	if eventSchool == nil or eventSchool == 1 then
+	-- While swinging, a physical hit is the auto attack; a bleed tick in that moment
+	-- cannot be told apart. Without a swing, it can only be one of our ticks.
+	local physical = eventSchool == nil or eventSchool == 1
+	if not (melee and physical) then
+		local periodic = MatchPeriodic(eventSchool, targetGUID, now)
+		if periodic then
+			return periodic, false
+		end
+	end
+	if melee and physical then
 		return ns.Logic.AutoAttackID(), false
 	end
 	return nil, false
 end
 
-local function RecentSpell(kind, eventSchool)
+-- A heal is ours if a heal was cast just now, or if one of our heal-over-time
+-- spells is still on that unit. Another healer's crit on us returns nil.
+local function MatchHeal(unit)
 	local history = ns.Recorder.castHistory
-	if kind == "heal" then
-		local now = GetTime and GetTime() or 0
-		if type(history) == "table" then
-			for index = #history, 1, -1 do
-				local cast = history[index]
-				local age = now - (cast.time or 0)
-				if age > 21 then
-					break
-				end
-				if age >= 0 and cast.role == "heal" then
-					return cast.spellID, cast.pet
-				end
+	if type(history) ~= "table" then
+		return nil, false
+	end
+	local now = GetTime and GetTime() or 0
+	for index = #history, 1, -1 do
+		local cast = history[index]
+		local age = now - (cast.time or 0)
+		if age > PERIODIC_WINDOW then
+			break
+		end
+		if age >= 0 and cast.role == "heal" then
+			if age <= HEAL_WINDOW then
+				return cast.spellID, cast.pet
+			end
+			if ns.SpellPeriodic(cast.spellID) and UnitHasOwnAura(unit or "player", cast.spellID, "HELPFUL|PLAYER") ~= false then
+				return cast.spellID, cast.pet
 			end
 		end
-		return nil, false
+	end
+	return nil, false
+end
+
+local function RecentSpell(kind, eventSchool, unit)
+	if kind == "heal" then
+		return MatchHeal(unit)
 	end
 	return MatchDamage(eventSchool)
 end
@@ -831,12 +942,17 @@ function ns.Recorder.NoteCast(unit, _, spellID)
 	end
 	local now = GetTime and GetTime() or 0
 	local role = ns.SpellRole(spellID)
+	local targetGUID
+	if role == "damage" and unit == "player" then
+		targetGUID = PlainGUID("target")
+	end
 	local entry = {
 		spellID = spellID,
 		pet = unit == "pet",
 		time = now,
 		role = role,
 		school = ns.SpellSchool(spellID),
+		targetGUID = targetGUID,
 	}
 	ns.Recorder.lastCast = entry
 	if spellID ~= ns.Logic.AutoAttackID() and unit == "player" then
@@ -854,6 +970,7 @@ function ns.Recorder.NoteCast(unit, _, spellID)
 				pet = false,
 				time = now,
 				school = entry.school,
+				targetGUID = targetGUID,
 				used = false,
 			}
 		end
@@ -869,7 +986,14 @@ function ns.Recorder.NoteCast(unit, _, spellID)
 	end
 end
 
+-- Off for now: the crit amount is a secret, which makes the line secret, and
+-- SendChatMessage refuses a secret string. Turn back on once the number is plain.
+local AUTO_SHARE = false
+
 local function ShareCrit(name, amount)
+	if not AUTO_SHARE then
+		return
+	end
 	local party = ns.Database.Get("shareParty")
 	local guild = ns.Database.Get("shareGuild")
 	local raid = ns.Database.Get("shareRaid")
@@ -880,14 +1004,29 @@ local function ShareCrit(name, amount)
 	if line == nil then
 		return
 	end
+	-- SendChatMessage rejects a secret string. The crit amount makes the whole line secret,
+	-- so party, guild, and raid never receive it. Say so once instead of failing quietly.
+	if ns.ValueIsSecret(line) then
+		if not ns.Recorder.toldShareSecret then
+			ns.Recorder.toldShareSecret = true
+			ns.Print(ns.L.SHARE_SECRET)
+		end
+		return
+	end
 	local function send(channel, enabled, present)
 		if not enabled or not present then
 			return
 		end
-		if type(SendChatMessage) == "function" then
-			pcall(SendChatMessage, line, channel)
-		elseif C_ChatInfo and C_ChatInfo.SendChatMessage then
-			pcall(C_ChatInfo.SendChatMessage, line, channel)
+		local sent = false
+		if C_ChatInfo and C_ChatInfo.SendChatMessage then
+			sent = pcall(C_ChatInfo.SendChatMessage, line, channel)
+		end
+		if not sent and type(SendChatMessage) == "function" then
+			sent = pcall(SendChatMessage, line, channel)
+		end
+		if not sent and not ns.Recorder.toldShareFailed then
+			ns.Recorder.toldShareFailed = true
+			ns.Print(ns.L.SHARE_FAILED)
 		end
 	end
 	send("PARTY", party, IsInGroup and IsInGroup())
@@ -1038,15 +1177,22 @@ function ns.Recorder.OnUnitCombat(unit, action, flagText, amount, school)
 			crit = flagText:find("CRIT") ~= nil
 		end
 	end
+	-- A secret unit token cannot be compared, so treat it as no unit.
+	if type(unit) ~= "string" or ns.ValueIsSecret(unit) then
+		return
+	end
 	local incoming = IncomingUnit(unit)
 	local kind
 	if actionText == "HEAL" then
-		if not incoming then
+		-- UNIT_COMBAT gives no healer. On a party member it is usually someone else's
+		-- heal, so only heals on you and your pet count.
+		if unit ~= "player" and unit ~= "pet" then
 			return
 		end
 		kind = "heal"
 	elseif incoming then
-		if actionText ~= "HEAL" then
+		-- Only a hit on you can trigger your reactive aura (thorns and the like).
+		if unit == "player" then
 			ns.Recorder.lastHurt = GetTime and GetTime() or 0
 		end
 		return
@@ -1069,7 +1215,7 @@ function ns.Recorder.OnUnitCombat(unit, action, flagText, amount, school)
 	if ns.Database.Get("trackCrit") == false then
 		return
 	end
-	local spellID, isPet = RecentSpell(kind, EventSchool(school))
+	local spellID, isPet = RecentSpell(kind, EventSchool(school), unit)
 	if type(spellID) ~= "number" then
 		return
 	end
@@ -1145,6 +1291,7 @@ function ns.Recorder.Init()
 			if unit == "player" and type(channelID) == "number" then
 				ns.Recorder.channelCast = {
 					spellID = channelID,
+					targetGUID = PlainGUID("target"),
 					time = GetTime and GetTime() or 0,
 					used = false,
 				}

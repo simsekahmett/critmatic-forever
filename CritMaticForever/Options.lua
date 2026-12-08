@@ -530,9 +530,8 @@ function ns.Options.Init()
 	pages.social = social
 	Section(social, ns.L.SOCIAL)
 	Checkbox(social, "chat", ns.L.CHAT)
-	Checkbox(social, "shareParty", ns.L.SHARE_PARTY_OPT)
-	Checkbox(social, "shareGuild", ns.L.SHARE_GUILD_OPT)
-	Checkbox(social, "shareRaid", ns.L.SHARE_RAID_OPT)
+	-- Automatic party, guild and raid sharing is off until the crit amount is plain
+	-- (see AUTO_SHARE in Recorder.lua), so its checkboxes are not shown.
 	Checkbox(social, "chatSummary", ns.L.CHAT_SUMMARY)
 	Slider(social, "summaryLimit", ns.L.SUMMARY_LIMIT, 1, 8, 1)
 	Checkbox(social, "lockLog", ns.L.LOCK_LOG)

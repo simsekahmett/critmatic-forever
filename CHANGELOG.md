@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Personal best records are off. The client never gives the hit number as a plain integer, so nothing is saved.
 - Every crit is shown as it lands, from UNIT_COMBAT. Ticks and heal over time are shown only when they crit.
-- Chat can share a crit to party, guild, or raid: `CritMatic Forever ★ Claw crit 224`.
+- Automatic sharing to party, guild, and raid is off, and its settings are hidden. The client refuses to send a line that holds the hidden amount.
+- A crit on your target is only yours when it matches your own cast on that target, one of your damage over time spells on it, or your own auto attack. Party members' crits no longer show as your Auto Attack.
+- A late damage over time or bleed tick is matched to your spell on the target instead of Auto Attack.
+- Heals count only on you and your pet, and only from a heal you just cast or your heal over time still on that unit. Other healers' crits no longer show as yours.
 - The on-screen alert is plain text, with no box.
 - Fight totals from the damage meter are no longer recorded or shown.
 - Settings pages are drawn in the window itself. A hidden scroll box left the tabs up and the page blank.
