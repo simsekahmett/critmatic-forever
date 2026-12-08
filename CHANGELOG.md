@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- First release on CurseForge. Same addon as 1.1.0.
+
 ## 1.1.0
 
 - Personal best records are off. The client never gives the hit number as a plain integer, so nothing is saved.

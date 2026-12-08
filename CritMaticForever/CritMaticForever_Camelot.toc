@@ -3,7 +3,7 @@
 ## Notes: Shows every crit. Personal best records are off until the game API can save the hit number.
 ## Notes-trTR: Her kritiği gösterir. Kişisel rekor, oyun API'si vuruş sayısını kaydedene kadar kapalı.
 ## Author: simsekahmett
-## Version: 1.1.0
+## Version: 1.1.1
 ## SavedVariables: CritMaticForeverDB
 ## SavedVariablesPerCharacter: CritMaticForeverCharDB
 ## IconTexture: Interface\AddOns\CritMaticForever\Media\icon
